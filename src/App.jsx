@@ -625,4 +625,4 @@ export default function App() {
       };
       if (audioBlob) {
         payload.audioBase64 = await blobToBase64(audioBlob);
-        payload.mimeType = audioBlob.type || 'audio/webm
+        payload.mimeType = audioBlob.type || 'audio/webm'
