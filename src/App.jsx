@@ -9,12 +9,12 @@ import {
 
 // INCOLLA QUI I TUOI 6 CODICI FIREBASE (gli stessi di STS CantiereAI)
 const firebaseConfig = {
-  apiKey: "INCOLLA_QUI_API_KEY",
-  authDomain: "INCOLLA_QUI_AUTH_DOMAIN",
-  projectId: "INCOLLA_QUI_PROJECT_ID",
-  storageBucket: "INCOLLA_QUI_STORAGE_BUCKET",
-  messagingSenderId: "INCOLLA_QUI_MESSAGING_SENDER_ID",
-  appId: "INCOLLA_QUI_APP_ID"
+  apiKey: "AIzaSyDivfOf1c_wG0MNxVxY0TzwtcLCZUQJBsg",
+  authDomain: "aicantierists.firebaseapp.com",
+  projectId: "aicantierists",
+  storageBucket: "aicantierists.firebasestorage.app",
+  messagingSenderId: "15280650841",
+  appId: "1:15280650841:web:bdb97127629173d5b98f48"
 };
 
 const app = initializeApp(firebaseConfig);
