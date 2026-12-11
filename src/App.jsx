@@ -3,11 +3,10 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
 import { getFirestore, collection, addDoc, query, onSnapshot, deleteDoc, doc, setDoc, getDoc } from 'firebase/firestore';
 import {
-  FileCheck2, Mic, Square, Send, LogOut, Trash2, CheckCircle2, FileDown,
-  Building2, Sparkles, Plus, ClipboardCheck, ShieldCheck, BookOpen, Paperclip, FileText, Image as ImageIcon
+  FileCheck2, Mic, Square, Send, LogOut, Trash2, FileDown,
+  Building2, Sparkles, Plus, ShieldCheck, BookOpen, Paperclip, FileText, Image as ImageIcon, Save
 } from 'lucide-react';
 
-// INCOLLA QUI I TUOI 6 CODICI FIREBASE (gli stessi di STS CantiereAI)
 const firebaseConfig = {
   apiKey: "AIzaSyDivfOf1c_wG0MNxVxY0TzwtcLCZUQJBsg",
   authDomain: "aicantierists.firebaseapp.com",
@@ -25,14 +24,17 @@ const MAX_FILE_BYTES = 6 * 1024 * 1024;
 const TIPI_CONSENTITI = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
 
 const DEFAULT_IMPRESA = {
-  ragioneSociale: 'STS Impianti S.r.l.',
-  pIva: '',
-  sedeLegale: '',
-  telefonoEmail: '',
-  cciaaRea: '',
+  ragioneSociale: 'STS IMPIANTI DI GJOKA KRISTJAN',
+  pIva: '03776760120',
+  codiceFiscale: 'GJKKST90C23Z100Y',
+  sedeLegale: 'Via Giuseppe Mazzini n. 42, 21057 Olgiate Olona (VA)',
+  telefonoEmail: 'Tel/Cell: +39 3342842573 | Email: Info.stsimpianti@gmail.com | PEC: gjokakristjan@pec.it',
+  cciaaRea: 'REA VA-378205 - Camera di Commercio di VARESE (Impresa Artigiana iscr. 25/06/2020)',
   lettereAbilitate: 'A, B, C, D, E, G',
-  responsabileTecnico: '',
-  qualificaDichiarante: 'Responsabile Tecnico abilitato ai sensi del DM 37/08 (con esperienza > 5 anni nel settore per rilascio Di.Ri. art. 7 c. 6)'
+  responsabileTecnico: 'GJOKA KRISTJAN (nato a Shkoder, Albania, il 23/03/1990 - Accertamento CCIAA VA 18/06/2020)',
+  certificazioniQualifiche: 'Albo Gestori Ambientali MI/078034 | Patentino F-Gas ajaeu/fgas/22/1293 | Attestato FER 01/03/2024 - 28/02/2027',
+  riferimentoVisura: 'Visura Ordinaria CCIAA Varese doc. n. L ZGORNNXD5DBL99LYXF del 15/06/2026',
+  qualificaDichiarante: 'Titolare e Responsabile Tecnico abilitato ai sensi del D.M. 37/08 (Lettere A, B, C, D, E, G) con esperienza idonea anche per il rilascio di Di.Ri. ai sensi dell\'art. 7 comma 6'
 };
 
 const TIPI_DOC = [
@@ -42,9 +44,10 @@ const TIPI_DOC = [
 ];
 
 const AMBITI = [
-  'Elettrico (Lett. A/B)',
-  'Idrosanitario (Lett. D)',
+  'Elettrico (Lett. A)',
+  'Elettronico / Antenne / Automazioni (Lett. B)',
   'Termico / Climatizzazione (Lett. C)',
+  'Idrosanitario (Lett. D)',
   'Gas (Lett. E)',
   'Antincendio (Lett. G)'
 ];
@@ -102,7 +105,14 @@ function wrapLines(text, maxChars) {
         line = next;
       } else {
         if (line) out.push(line);
-        line = w.length > maxChars ? w.slice(0, maxChars) : w;
+        if (w.length > maxChars) {
+          for (let i = 0; i < w.length; i += maxChars) {
+            out.push(w.slice(i, i + maxChars));
+          }
+          line = '';
+        } else {
+          line = w;
+        }
       }
     }
     if (line) out.push(line);
@@ -113,125 +123,281 @@ function wrapLines(text, maxChars) {
 function generaPdfCertificato(cert, impresa) {
   const W = 595;
   const H = 842;
-  const M = 40;
-  let y = H - 48;
+  const M = 38;
+  const CONTENT_W = W - M * 2;
+  const TOP_Y = H - 44;
+  const BOTTOM_LIMIT = 64;
+
+  let y = TOP_Y;
   const pages = [];
   let ops = [];
 
+  const imp = { ...DEFAULT_IMPRESA, ...(impresa || {}) };
+
   const titoloDoc =
-    cert.tipoDocumento === 'DIRI'
+    cert.titoloDocumento ||
+    (cert.tipoDocumento === 'DIRI'
       ? 'DICHIARAZIONE DI RISPONDENZA DELL\'IMPIANTO (Art. 7, comma 6, D.M. 37/2008)'
       : cert.tipoDocumento === 'LIBRETTO'
       ? 'LIBRETTO DI IMPIANTO / RAPPORTO TECNICO DI CONTROLLO E COLLAUDO'
-      : 'DICHIARAZIONE DI CONFORMITA\' DELL\'IMPIANTO ALLA REGOLA DELL\'ARTE (D.M. 37/2008)';
+      : 'DICHIARAZIONE DI CONFORMITA\' DELL\'IMPIANTO ALLA REGOLA DELL\'ARTE (D.M. 37/2008)');
 
   const addPage = () => {
     if (ops.length > 0) pages.push(ops.join('\n'));
     ops = [];
-    y = H - 48;
+    y = TOP_Y;
   };
 
   const ensureSpace = (needed) => {
-    if (y - needed < 56) addPage();
+    if (y - needed < BOTTOM_LIMIT) addPage();
   };
 
-  const drawText = (txt, size = 9.5, bold = false, indent = 0) => {
-    const lines = wrapLines(txt, Math.floor((W - M * 2 - indent) / (size * 0.52)));
+  const drawText = (txt, size = 9, bold = false, indent = 0, lineGap = 3.5) => {
+    const usableW = CONTENT_W - indent;
+    const approxCharW = bold ? size * 0.48 : size * 0.45;
+    const maxChars = Math.max(24, Math.floor(usableW / approxCharW));
+    const lines = wrapLines(txt, maxChars);
+
     for (const line of lines) {
-      ensureSpace(size + 5);
-      ops.push(`BT ${bold ? '/F2' : '/F1'} ${size} Tf ${M + indent} ${y} Td (${sanitizePdf(line)}) Tj ET`);
-      y -= size + 4;
+      ensureSpace(size + lineGap + 1);
+      ops.push(`BT ${bold ? '/F2' : '/F1'} ${size} Tf ${M + indent} ${y.toFixed(1)} Td (${sanitizePdf(line)}) Tj ET`);
+      y -= size + lineGap;
     }
   };
 
   const drawSection = (title) => {
-    ensureSpace(26);
-    y -= 6;
-    ops.push(`0.92 0.95 0.94 rg ${M} ${y - 4} ${W - M * 2} 18 re f 0 0 0 rg`);
-    ops.push(`BT /F2 10 Tf ${M + 6} ${y} Td (${sanitizePdf(title)}) Tj ET`);
-    y -= 20;
+    ensureSpace(28);
+    y -= 8;
+    ops.push(`0.06 0.09 0.16 rg ${M} ${(y - 13).toFixed(1)} ${CONTENT_W} 18 re f 1 1 1 rg`);
+    ops.push(`BT /F2 9.5 Tf ${M + 7} ${(y - 8).toFixed(1)} Td (${sanitizePdf(title)}) Tj ET`);
+    ops.push('0 0 0 rg');
+    y -= 22;
   };
 
-  ops.push(`0.06 0.09 0.16 rg ${M} ${y - 26} ${W - M * 2} 38 re f 1 1 1 rg`);
-  ops.push(`BT /F2 11 Tf ${M + 10} ${y - 4} Td (${sanitizePdf(impresa.ragioneSociale || 'STS IMPIANTI')}) Tj ET`);
-  ops.push(`BT /F1 8.5 Tf ${M + 10} ${y - 18} Td (${sanitizePdf(`Prot. N. ${cert.protocollo || '-'} del ${formattaDataIt(cert.dataDocumento)}  |  Ambito: ${cert.ambito || '-'}`)}) Tj ET`);
+  const drawMaterialTable = (mats) => {
+    if (!Array.isArray(mats) || mats.length === 0) {
+      drawText('Nessun materiale o componente specifico elencato.', 9);
+      return;
+    }
+
+    const col1W = Math.floor(CONTENT_W * 0.25);
+    const col2W = Math.floor(CONTENT_W * 0.45);
+    const col3W = CONTENT_W - col1W - col2W;
+    const rowPad = 5;
+    const fontSize = 8.3;
+    const lineH = 11.2;
+
+    const drawTableHeader = () => {
+      ensureSpace(22);
+      ops.push(`0.90 0.94 0.92 rg ${M} ${(y - 14).toFixed(1)} ${CONTENT_W} 18 re f`);
+      ops.push(`0.75 0.78 0.82 RG 0.5 w ${M} ${(y - 14).toFixed(1)} ${CONTENT_W} 18 re S 0 0 0 rg`);
+      ops.push(`BT /F2 8.5 Tf ${M + 4} ${(y - 9).toFixed(1)} Td (Componente / Materiale) Tj ET`);
+      ops.push(`BT /F2 8.5 Tf ${M + col1W + 4} ${(y - 9).toFixed(1)} Td (Caratteristiche / Dimensionamento) Tj ET`);
+      ops.push(`BT /F2 8.5 Tf ${M + col1W + col2W + 4} ${(y - 9).toFixed(1)} Td (Conformita / Norme) Tj ET`);
+      y -= 18;
+    };
+
+    drawTableHeader();
+
+    for (const m of mats) {
+      const c1 = m.componente || m.descrizione || '-';
+      const c2Parts = [
+        m.caratteristicheDimensionamento || '',
+        m.marcaModello && m.marcaModello !== 'N.D.' ? `Marca/Mod.: ${m.marcaModello}` : '',
+        m.quantita ? `Q.ta: ${m.quantita}` : ''
+      ].filter(Boolean);
+      const c2 = c2Parts.length ? c2Parts.join(' | ') : '-';
+      const c3 = m.conformitaNorme || m.conformita || 'CE';
+
+      const l1 = wrapLines(c1, Math.max(12, Math.floor((col1W - 8) / (fontSize * 0.47))));
+      const l2 = wrapLines(c2, Math.max(18, Math.floor((col2W - 8) / (fontSize * 0.47))));
+      const l3 = wrapLines(c3, Math.max(12, Math.floor((col3W - 8) / (fontSize * 0.47))));
+
+      const maxRows = Math.max(l1.length, l2.length, l3.length);
+      const rowH = maxRows * lineH + rowPad * 2;
+
+      if (y - rowH < BOTTOM_LIMIT) {
+        addPage();
+        drawTableHeader();
+      }
+
+      const topRowY = y;
+      const botRowY = y - rowH;
+
+      ops.push(`0.80 0.83 0.86 RG 0.5 w`);
+      ops.push(`${M} ${botRowY.toFixed(1)} m ${M + CONTENT_W} ${botRowY.toFixed(1)} l S`);
+      ops.push(`${M} ${botRowY.toFixed(1)} m ${M} ${topRowY.toFixed(1)} l S`);
+      ops.push(`${M + col1W} ${botRowY.toFixed(1)} m ${M + col1W} ${topRowY.toFixed(1)} l S`);
+      ops.push(`${M + col1W + col2W} ${botRowY.toFixed(1)} m ${M + col1W + col2W} ${topRowY.toFixed(1)} l S`);
+      ops.push(`${M + CONTENT_W} ${botRowY.toFixed(1)} m ${M + CONTENT_W} ${topRowY.toFixed(1)} l S`);
+      ops.push('0 0 0 rg');
+
+      l1.forEach((line, idx) => {
+        const ly = topRowY - rowPad - 8 - idx * lineH;
+        ops.push(`BT /F2 ${fontSize} Tf ${M + 4} ${ly.toFixed(1)} Td (${sanitizePdf(line)}) Tj ET`);
+      });
+      l2.forEach((line, idx) => {
+        const ly = topRowY - rowPad - 8 - idx * lineH;
+        ops.push(`BT /F1 ${fontSize} Tf ${M + col1W + 4} ${ly.toFixed(1)} Td (${sanitizePdf(line)}) Tj ET`);
+      });
+      l3.forEach((line, idx) => {
+        const ly = topRowY - rowPad - 8 - idx * lineH;
+        ops.push(`BT /F1 ${fontSize} Tf ${M + col1W + col2W + 4} ${ly.toFixed(1)} Td (${sanitizePdf(line)}) Tj ET`);
+      });
+
+      y = botRowY;
+    }
+    y -= 6;
+  };
+
+  // Banner intestazione impresa
+  ops.push(`0.06 0.09 0.16 rg ${M} ${(y - 34).toFixed(1)} ${CONTENT_W} 44 re f 1 1 1 rg`);
+  ops.push(`BT /F2 11.5 Tf ${M + 10} ${(y - 11).toFixed(1)} Td (${sanitizePdf(imp.ragioneSociale)}) Tj ET`);
+  ops.push(`BT /F1 8.5 Tf ${M + 10} ${(y - 24).toFixed(1)} Td (${sanitizePdf(`${imp.sedeLegale}  |  P.IVA ${imp.pIva}  |  ${imp.cciaaRea}`)}) Tj ET`);
+  ops.push(`BT /F1 8 Tf ${M + 10} ${(y - 33).toFixed(1)} Td (${sanitizePdf(`${imp.telefonoEmail}  |  Prot.: ${cert.protocollo || '-'} del ${formattaDataIt(cert.dataDocumento)}`)}) Tj ET`);
   ops.push('0 0 0 rg');
-  y -= 42;
+  y -= 48;
 
-  drawText(titoloDoc, 11, true);
-  y -= 4;
+  drawText(titoloDoc, 11, true, 0, 4);
+  drawText(`Ambito impiantistico: ${cert.ambito || '-'}  |  Lettere D.M. 37/08: ${cert.lettereDM37 || imp.lettereAbilitate || '-'}`, 8.8, true);
+  y -= 2;
 
-  drawSection('1. DATI DELL\'IMPRESA INSTALLATRICE / TECNICO ABILITATO');
-  drawText(`Impresa: ${impresa.ragioneSociale || '-'}  |  P.IVA / C.F.: ${impresa.pIva || '-'}`, 9.5, true);
-  drawText(`Sede legale: ${impresa.sedeLegale || '-'}  |  Contatti: ${impresa.telefonoEmail || '-'}`, 9);
-  drawText(`Iscrizione CCIAA / REA: ${impresa.cciaaRea || '-'}  |  Abilitazioni D.M. 37/08 Lettere: ${cert.lettereDM37 || impresa.lettereAbilitate || '-'}`, 9);
-  drawText(`Responsabile Tecnico / Dichiarante: ${impresa.responsabileTecnico || '-'}`, 9.5, true);
+  // Sezione 1: Impresa e Dichiarante
+  drawSection('1. DATI DELL\'IMPRESA INSTALLATRICE E DEL DICHIARANTE');
+  const impRef = cert.datiImpresaDichiarante || {};
+  drawText(`Denominazione: ${impRef.denominazione || imp.ragioneSociale}`, 9, true);
+  drawText(`Dichiarante / Responsabile Tecnico: ${impRef.dichiaranteResponsabileTecnico || imp.responsabileTecnico}`, 9, true);
+  drawText(`Sede Legale: ${impRef.sedeLegale || imp.sedeLegale}`, 8.8);
+  drawText(`Codici Fiscali / REA: ${impRef.partitaIvaCf || `P.IVA ${imp.pIva} - C.F. ${imp.codiceFiscale || '-'}`}  |  ${impRef.reaRegistroImprese || imp.cciaaRea}`, 8.8);
+  drawText(`Recapiti e PEC: ${impRef.pecContatti || imp.telefonoEmail}`, 8.8);
+  drawText(`Iscrizione Artigiana / Requisiti: ${impRef.iscrizioneArtigiana || imp.cciaaRea}`, 8.8);
+  drawText(`Abilitazioni D.M. 37/08: ${impRef.abilitazioniDM37 || `Lettere ${cert.lettereDM37 || imp.lettereAbilitate}`}`, 8.8);
+  drawText(`Altre qualifiche / certificazioni: ${impRef.certificazioniQualifiche || imp.certificazioniQualifiche}`, 8.5);
   if (cert.tipoDocumento === 'DIRI') {
-    drawText(`Requisiti art. 7 c. 6 D.M. 37/08: ${impresa.qualificaDichiarante || '-'}`, 8.5);
+    drawText(`Requisiti art. 7 c. 6 D.M. 37/08: ${imp.qualificaDichiarante}`, 8.5);
   }
 
-  drawSection('2. COMMITTENTE E UBICAZIONE DELL\'IMPIANTO');
-  drawText(`Committente: ${cert.committente || '-'}  ${cert.cfPivaCommittente ? `(C.F./P.IVA: ${cert.cfPivaCommittente})` : ''}`, 9.5, true);
-  drawText(`Immobile sito in: ${cert.indirizzoImpianto || '-'}`, 9.5);
-  drawText(`Destinazione d'uso: ${cert.destinazioneUso || '-'}  |  Tipologia intervento: ${cert.tipoIntervento || '-'}`, 9);
+  // Sezione 2: Committente, Proprietario e Ubicazione
+  drawSection('2. COMMITTENTE, PROPRIETARIO, UBICAZIONE E TIPOLOGIA INTERVENTO');
+  drawText(
+    `Committente: ${cert.committente || '-'}${cert.cfPivaCommittente ? ` (C.F./P.IVA: ${cert.cfPivaCommittente})` : ''}`,
+    9,
+    true
+  );
+  if (cert.indirizzoCommittente) {
+    drawText(`Indirizzo Committente: ${cert.indirizzoCommittente}`, 8.8);
+  }
+  if (cert.proprietarioImmobile) {
+    drawText(`Proprietario dell'immobile: ${cert.proprietarioImmobile}`, 8.8);
+  }
+  drawText(`Ubicazione impianto: ${cert.indirizzoImpianto || '-'}`, 9, true);
+  drawText(
+    `Destinazione d'uso: ${cert.destinazioneUso || '-'}  |  Tipologia intervento: ${cert.tipoIntervento || '-'}`,
+    8.8
+  );
+  if (cert.tipoGas && cert.tipoGas !== 'Non applicabile') {
+    drawText(`Tipo di gas distribuito: ${cert.tipoGas}`, 8.8, true);
+  }
   if (cert.tipoDocumento === 'DIRI' && cert.annoRealizzazionePresunto) {
-    drawText(`Anno presunto di realizzazione impianto: ${cert.annoRealizzazionePresunto} (antecedente al 27/03/2008)`, 9, true);
+    drawText(`Anno presunto di realizzazione: ${cert.annoRealizzazionePresunto} (antecedente al 27/03/2008)`, 8.8, true);
   }
   if (cert.tipoDocumento === 'LIBRETTO' && cert.prossimaManutenzione) {
-    drawText(`Prossima verifica / manutenzione programmata: ${formattaDataIt(cert.prossimaManutenzione)}`, 9, true);
+    drawText(`Prossima manutenzione / verifica programmata: ${formattaDataIt(cert.prossimaManutenzione)}`, 8.8, true);
   }
 
-  drawSection('3. DESCRIZIONE TECNICA E NORME APPLICATE');
-  drawText(`Norme tecniche di riferimento: ${cert.normeApplicate || '-'}`, 9, true);
+  // Sezione 3: Conformità, Progetto e Norme
+  drawSection('3. CONFORMITA\' ALLA REGOLA DELL\'ARTE, PROGETTO E NORME TECNICHE');
+  if (cert.riferimentoProgettoSchema) {
+    drawText(`Progetto / Schema d'impianto (artt. 5 e 7 D.M. 37/08): ${cert.riferimentoProgettoSchema}`, 8.8);
+  }
+  drawText(`Norme tecniche applicate: ${cert.normeApplicate || '-'}`, 8.8, true);
   y -= 2;
-  drawText(cert.descrizioneTecnica || '-', 9.5);
+  drawText(
+    cert.dichiarazioneResponsabilita ||
+      'L\'impianto e\' stato realizzato e verificato a regola d\'arte nel rispetto del D.M. 22 gennaio 2008 n. 37 e delle norme tecniche applicabili, utilizzando componenti conformi alle normative vigenti.',
+    8.8
+  );
 
-  drawSection('4. MATERIALI / COMPONENTI IMPIEGATI O RILEVATI');
-  const mats = Array.isArray(cert.materiali) ? cert.materiali : [];
-  if (mats.length === 0) {
-    drawText('Nessun materiale specifico elencato.', 9);
-  } else {
-    mats.forEach((m, idx) => {
-      drawText(
-        `${idx + 1}. ${m.descrizione || '-'} | Marca/Mod.: ${m.marcaModello || 'N.D.'} | Qta: ${m.quantita || '-'} | Conf.: ${m.conformita || 'CE'}`,
-        9
-      );
-    });
+  // Sezione 4: Descrizione Tecnica Dettagliata
+  drawSection('4. DESCRIZIONE TECNICA DELL\'IMPIANTO E DELL\'INTERVENTO');
+  drawText(cert.descrizioneTecnica || '-', 9);
+
+  const sottosezioni = Array.isArray(cert.sezioniTecnicheDettagliate) ? cert.sezioniTecnicheDettagliate : [];
+  if (sottosezioni.length > 0) {
+    y -= 4;
+    for (const sez of sottosezioni) {
+      if (sez?.titolo) drawText(sez.titolo, 9, true, 4, 2.5);
+      if (sez?.contenuto) drawText(sez.contenuto, 8.8, false, 8, 3.5);
+      y -= 2;
+    }
   }
 
-  drawSection('5. PROVE STRUMENTALI, VERIFICHE E ESITO');
-  drawText(cert.proveVerifiche || '-', 9.5);
+  // Sezione 5: Materiali e Componenti
+  drawSection('5. RELAZIONE TIPOLOGICA DEI MATERIALI E COMPONENTI');
+  drawMaterialTable(cert.materiali);
+
+  // Sezione 6: Schema / Allegato A
+  if (cert.schemaAllegatoA) {
+    drawSection('6. SCHEMA DI IMPIANTO REALIZZATO / ALLEGATO TECNICO');
+    drawText(cert.schemaAllegatoA, 8.8);
+  }
+
+  // Sezione 7: Verifiche, Prove ed Esito
+  drawSection('7. VERIFICHE, PROVE STRUMENTALI ED ESITO');
+  drawText(cert.proveVerifiche || '-', 8.8);
   y -= 3;
   drawText(`ESITO FINALE: ${cert.esito || 'Conforme'}`, 9.5, true);
 
-  drawSection('6. ALLEGATI OBBLIGATORI E FILE ALLEGATI');
+  // Sezione 8: Allegati Obbligatori e File
+  drawSection('8. ALLEGATI OBBLIGATORI E DOCUMENTAZIONE A CORREDO');
   const allegati = Array.isArray(cert.allegatiObbligatori) ? cert.allegatiObbligatori : [];
   if (allegati.length === 0) {
-    drawText('- Schema di impianto / Relazione tipologica materiali', 9);
+    drawText(`[X] ${imp.riferimentoVisura || 'Certificato / Visura requisiti tecnico-professionali'}`, 8.8);
+    drawText('[X] Schema di impianto realizzato / Relazione tipologica dei materiali impiegati', 8.8);
   } else {
-    allegati.forEach((al) => drawText(`[X] ${al}`, 9));
+    allegati.forEach((al) => drawText(`[X] ${al}`, 8.8));
   }
 
   const fileFascicolo = (Array.isArray(cert.fileCaricati) ? cert.fileCaricati : []).filter((f) => f.daAllegare !== false);
   if (fileFascicolo.length > 0) {
-    y -= 4;
-    drawText('File caricati da unire al fascicolo:', 9, true);
+    y -= 3;
+    drawText('File caricati da unire al fascicolo:', 8.8, true);
     fileFascicolo.forEach((f) => {
       drawText(`- ${f.nome} (${formattaDimensione(f.size)})`, 8.5, false, 8);
     });
   }
 
-  ensureSpace(95);
-  y -= 14;
-  drawText(`Luogo e data: __________________________, ${formattaDataIt(cert.dataDocumento)}`, 9.5);
-  y -= 14;
-  ops.push(`BT /F2 9 Tf ${M} ${y} Td (Il Committente per ricevuta) Tj ET`);
-  ops.push(`BT /F2 9 Tf ${W - M - 210} ${y} Td (Timbro e Firma Il Responsabile Tecnico / Dichiarante) Tj ET`);
-  y -= 34;
-  ops.push(`${M} ${y} m ${M + 190} ${y} l S`);
-  ops.push(`${W - M - 210} ${y} m ${W - M} ${y} l S`);
+  // Sezione 9: Avvertenze art. 8 e Sottoscrizione
+  drawSection('9. AVVERTENZE (ART. 8 D.M. 37/08) E SOTTOSCRIZIONE');
+  drawText(
+    'Ai sensi dell\'art. 8 del D.M. 37/08, il committente e\' tenuto ad affidare i lavori di installazione, trasformazione, ampliamento e manutenzione straordinaria ad imprese abilitate e a conservare la documentazione adottando le misure necessarie a mantenere le condizioni di sicurezza dell\'impianto.',
+    8.3
+  );
+
+  ensureSpace(88);
+  y -= 10;
+  drawText(`Luogo e data: Olgiate Olona (VA), ${formattaDataIt(cert.dataDocumento)}`, 9, true);
+  y -= 16;
+
+  ops.push(`BT /F2 8.8 Tf ${M} ${y.toFixed(1)} Td (Il Committente per ricevuta) Tj ET`);
+  ops.push(`BT /F2 8.8 Tf ${M + CONTENT_W * 0.52} ${y.toFixed(1)} Td (Timbro e Firma Il Dichiarante / Resp. Tecnico) Tj ET`);
+  y -= 32;
+  ops.push(`0.5 w ${M} ${y.toFixed(1)} m ${M + CONTENT_W * 0.44} ${y.toFixed(1)} l S`);
+  ops.push(`${M + CONTENT_W * 0.52} ${y.toFixed(1)} m ${M + CONTENT_W} ${y.toFixed(1)} l S`);
 
   pages.push(ops.join('\n'));
+
+  // Numerazione pagine in piè di pagina
+  const totalPages = pages.length;
+  const numberedPages = pages.map((stream, idx) => {
+    const footer = [
+      `0.45 0.48 0.52 rg`,
+      `BT /F1 7.8 Tf ${M} 28 Td (${sanitizePdf(`${imp.ragioneSociale} - ${cert.protocollo || cert.tipoDocumento || 'DOC. TECNICO'}`)}) Tj ET`,
+      `BT /F1 7.8 Tf ${M + CONTENT_W - 75} 28 Td (${sanitizePdf(`Pagina ${idx + 1} di ${totalPages}`)}) Tj ET`,
+      `0 0 0 rg`
+    ].join('\n');
+    return `${stream}\n${footer}`;
+  });
 
   const objects = [];
   const addObj = (c) => {
@@ -243,7 +409,7 @@ function generaPdfCertificato(cert, impresa) {
   const f1 = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
   const f2 = addObj('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
 
-  const pIds = pages.map((stream) => {
+  const pIds = numberedPages.map((stream) => {
     const cId = addObj(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
     return addObj(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${cId} 0 R >>`);
   });
@@ -426,6 +592,7 @@ export default function App() {
         ambito,
         testo: inputMsg.trim(),
         dataOggi: getOggiIso(),
+        impresa,
         allegati: filePerAI.map((f) => ({
           nome: f.nome,
           mimeType: f.mimeType,
@@ -462,22 +629,46 @@ export default function App() {
         daAllegare
       }));
 
+      const materialiNormalizzati = Array.isArray(data.materiali)
+        ? data.materiali.map((m) => ({
+            componente: m.componente || m.descrizione || '',
+            caratteristicheDimensionamento:
+              m.caratteristicheDimensionamento ||
+              [m.marcaModello, m.quantita].filter(Boolean).join(' - ') ||
+              '',
+            conformitaNorme: m.conformitaNorme || m.conformita || 'CE'
+          }))
+        : [];
+
       setDraft({
-        protocollo: `${tipoDocumento}-${anno}-${prog}`,
+        protocollo: data.numeroDocumento && data.numeroDocumento !== 'DA ASSEGNARE'
+          ? data.numeroDocumento
+          : `${tipoDocumento}-${anno}-${prog}`,
+        titoloDocumento: data.titoloDocumento || '',
         tipoDocumento,
         ambito,
+        datiImpresaDichiarante: data.datiImpresaDichiarante || null,
         committente: data.committente || '',
         cfPivaCommittente: data.cfPivaCommittente || '',
+        indirizzoCommittente: data.indirizzoCommittente || '',
+        proprietarioImmobile: data.proprietarioImmobile || '',
         indirizzoImpianto: data.indirizzoImpianto || '',
         destinazioneUso: data.destinazioneUso || 'Civile abitazione',
         tipoIntervento: data.tipoIntervento || '',
+        tipoGas: data.tipoGas || 'Non applicabile',
         annoRealizzazionePresunto: data.annoRealizzazionePresunto || '',
         lettereDM37: data.lettereDM37 || impresa.lettereAbilitate,
+        riferimentoProgettoSchema: data.riferimentoProgettoSchema || '',
         normeApplicate: data.normeApplicate || '',
         descrizioneTecnica: data.descrizioneTecnica || '',
-        materiali: Array.isArray(data.materiali) ? data.materiali : [],
+        sezioniTecnicheDettagliate: Array.isArray(data.sezioniTecnicheDettagliate)
+          ? data.sezioniTecnicheDettagliate
+          : [],
+        materiali: materialiNormalizzati,
+        schemaAllegatoA: data.schemaAllegatoA || '',
         proveVerifiche: data.proveVerifiche || '',
         allegatiObbligatori: Array.isArray(data.allegatiObbligatori) ? data.allegatiObbligatori : [],
+        dichiarazioneResponsabilita: data.dichiarazioneResponsabilita || '',
         fileCaricati: metadatiFile,
         esito: data.esito || 'Conforme',
         dataDocumento: data.dataDocumento || getOggiIso(),
@@ -493,6 +684,38 @@ export default function App() {
     } finally {
       setAnalyzing(false);
     }
+  };
+
+  const aggiornaMateriale = (idx, field, value) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const nextMats = [...(prev.materiali || [])];
+      nextMats[idx] = { ...nextMats[idx], [field]: value };
+      return { ...prev, materiali: nextMats };
+    });
+  };
+
+  const aggiungiMateriale = () => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        materiali: [
+          ...(prev.materiali || []),
+          { componente: '', caratteristicheDimensionamento: '', conformitaNorme: 'CE / IMQ' }
+        ]
+      };
+    });
+  };
+
+  const rimuoviMateriale = (idx) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        materiali: (prev.materiali || []).filter((_, i) => i !== idx)
+      };
+    });
   };
 
   const salvaCertificato = async () => {
@@ -512,6 +735,16 @@ export default function App() {
       setErrMsg(`Errore salvataggio: ${e.message}`);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const eliminaCertificato = async (id) => {
+    setErrMsg('');
+    try {
+      await deleteDoc(doc(db, 'certificati', id));
+      setMsg('Documento eliminato dall\'archivio.');
+    } catch (e) {
+      setErrMsg(`Errore eliminazione: ${e.message}`);
     }
   };
 
@@ -535,7 +768,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${cert.protocollo || cert.tipoDocumento}-${(cert.committente || 'impianto').replace(/\s+/g, '_')}.pdf`;
+    a.download = `${(cert.protocollo || cert.tipoDocumento || 'documento').replace(/[^\w.-]+/g, '_')}-${(cert.committente || 'impianto').replace(/[^\w.-]+/g, '_')}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -641,14 +874,14 @@ export default function App() {
 
             <div className="bg-slate-50 border rounded-2xl p-4 space-y-3">
               <p className="text-xs text-slate-600">
-                Detta a voce o scrivi i dettagli, e carica eventuali <strong>PDF o foto</strong> (targhette, quadri, vecchi schemi, libretti o prove) utili sia per la compilazione AI che da allegare al fascicolo.
+                Detta a voce o scrivi i dettagli, e carica eventuali <strong>PDF o foto</strong> (targhette, quadri, schemi, libretti, visure o prove) utili sia per la compilazione AI che da allegare al fascicolo.
               </p>
 
               <textarea
                 rows={3}
                 value={inputMsg}
                 onChange={(e) => setInputMsg(e.target.value)}
-                placeholder="Es. Di.Co. impianto elettrico appartamento Sig. Bianchi in Via Roma 12 Olgiate Olona: rifacimento quadro 24 moduli BTicino, differenziale 30mA, linee prese e luci, prova continuità e terra 14 ohm..."
+                placeholder="Es. Di.Co. impianto elettrico appartamento Sig. Rossi in Via Mazzini 42 Olgiate Olona: montante FS17 2x6 mmq, quadro con MT 32A e MTD 30mA tipo A, linee luce 1,5 mmq, prese 2,5 mmq e pompa di calore 4 mmq, verifiche strumentali con esito positivo..."
                 className="w-full p-3 border rounded-xl bg-white text-sm"
               />
 
@@ -751,15 +984,30 @@ export default function App() {
             </div>
 
             {draft && (
-              <div className="border-2 border-emerald-600 rounded-2xl p-5 bg-white space-y-4">
+              <div className="border-2 border-emerald-600 rounded-2xl p-5 bg-white space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
                   <div>
                     <span className="px-2.5 py-1 rounded bg-slate-900 text-white text-xs font-bold">{draft.tipoDocumento}</span>
                     <span className="ml-2 font-bold text-slate-900">{draft.protocollo}</span>
+                    <span className="ml-2 text-xs text-slate-500">({draft.ambito})</span>
                   </div>
-                  <button type="button" onClick={() => scaricaPdf(draft)} className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5">
-                    <FileDown className="w-4 h-4 text-emerald-700" /> Anteprima PDF
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => scaricaPdf(draft)}
+                      className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <FileDown className="w-4 h-4 text-emerald-700" /> Scarica PDF Multipagina
+                    </button>
+                    <button
+                      type="button"
+                      onClick={salvaCertificato}
+                      disabled={saving}
+                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5"
+                    >
+                      <Save className="w-4 h-4" /> {saving ? 'Salvataggio...' : 'Salva in Archivio'}
+                    </button>
+                  </div>
                 </div>
 
                 {draft.notaTecnicaAI && (
@@ -771,7 +1019,7 @@ export default function App() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
                   <label className="flex flex-col gap-1">
-                    <span className="font-semibold text-xs text-slate-600">Protocollo</span>
+                    <span className="font-semibold text-xs text-slate-600">Protocollo / Numero</span>
                     <input value={draft.protocollo} onChange={(e) => setDraft({ ...draft, protocollo: e.target.value })} className="p-2 border rounded-lg" />
                   </label>
                   <label className="flex flex-col gap-1">
@@ -793,141 +1041,138 @@ export default function App() {
                     <span className="font-semibold text-xs text-slate-600">C.F. / P.IVA Committente</span>
                     <input value={draft.cfPivaCommittente} onChange={(e) => setDraft({ ...draft, cfPivaCommittente: e.target.value })} className="p-2 border rounded-lg" />
                   </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-xs text-slate-600">Indirizzo Committente</span>
+                    <input value={draft.indirizzoCommittente} onChange={(e) => setDraft({ ...draft, indirizzoCommittente: e.target.value })} className="p-2 border rounded-lg" />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-xs text-slate-600">Proprietario Immobile</span>
+                    <input value={draft.proprietarioImmobile} onChange={(e) => setDraft({ ...draft, proprietarioImmobile: e.target.value })} className="p-2 border rounded-lg" />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
                   <label className="flex flex-col gap-1 sm:col-span-2">
-                    <span className="font-semibold text-xs text-slate-600">Ubicazione Impianto (Indirizzo completo)</span>
+                    <span className="font-semibold text-xs text-slate-600">Ubicazione Impianto</span>
                     <input value={draft.indirizzoImpianto} onChange={(e) => setDraft({ ...draft, indirizzoImpianto: e.target.value })} className="p-2 border rounded-lg" />
                   </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-xs text-slate-600">Destinazione d'Uso</span>
+                    <input value={draft.destinazioneUso} onChange={(e) => setDraft({ ...draft, destinazioneUso: e.target.value })} className="p-2 border rounded-lg" />
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
                   <label className="flex flex-col gap-1">
                     <span className="font-semibold text-xs text-slate-600">Tipologia Intervento</span>
                     <input value={draft.tipoIntervento} onChange={(e) => setDraft({ ...draft, tipoIntervento: e.target.value })} className="p-2 border rounded-lg" />
                   </label>
                   <label className="flex flex-col gap-1">
-                    <span className="font-semibold text-xs text-slate-600">Destinazione d'uso</span>
-                    <input value={draft.destinazioneUso} onChange={(e) => setDraft({ ...draft, destinazioneUso: e.target.value })} className="p-2 border rounded-lg" />
+                    <span className="font-semibold text-xs text-slate-600">Tipo Gas (se applicabile)</span>
+                    <input value={draft.tipoGas} onChange={(e) => setDraft({ ...draft, tipoGas: e.target.value })} className="p-2 border rounded-lg" />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-xs text-slate-600">Esito</span>
+                    <input value={draft.esito} onChange={(e) => setDraft({ ...draft, esito: e.target.value })} className="p-2 border rounded-lg" />
                   </label>
                 </div>
 
-                {draft.tipoDocumento === 'DIRI' && (
-                  <label className="flex flex-col gap-1 text-sm">
-                    <span className="font-semibold text-xs text-amber-800">Anno presunto realizzazione impianto (ante 27/03/2008)</span>
-                    <input value={draft.annoRealizzazionePresunto} onChange={(e) => setDraft({ ...draft, annoRealizzazionePresunto: e.target.value })} className="p-2 border border-amber-300 rounded-lg bg-amber-50/40" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-xs text-slate-600">Progetto / Schema (artt. 5 e 7)</span>
+                    <input value={draft.riferimentoProgettoSchema} onChange={(e) => setDraft({ ...draft, riferimentoProgettoSchema: e.target.value })} className="p-2 border rounded-lg" />
                   </label>
-                )}
-
-                {draft.tipoDocumento === 'LIBRETTO' && (
-                  <label className="flex flex-col gap-1 text-sm">
-                    <span className="font-semibold text-xs text-slate-600">Data prossima manutenzione programmata</span>
-                    <input type="date" value={draft.prossimaManutenzione} onChange={(e) => setDraft({ ...draft, prossimaManutenzione: e.target.value })} className="p-2 border rounded-lg" />
+                  <label className="flex flex-col gap-1">
+                    <span className="font-semibold text-xs text-slate-600">Norme Tecniche Applicate</span>
+                    <input value={draft.normeApplicate} onChange={(e) => setDraft({ ...draft, normeApplicate: e.target.value })} className="p-2 border rounded-lg" />
                   </label>
-                )}
+                </div>
 
                 <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-semibold text-xs text-slate-600">Norme tecniche applicate</span>
-                  <input value={draft.normeApplicate} onChange={(e) => setDraft({ ...draft, normeApplicate: e.target.value })} className="p-2 border rounded-lg" />
-                </label>
-
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-semibold text-xs text-slate-600">Descrizione tecnica impianto / intervento</span>
+                  <span className="font-semibold text-xs text-slate-600">Descrizione Tecnica Dettagliata</span>
                   <textarea rows={4} value={draft.descrizioneTecnica} onChange={(e) => setDraft({ ...draft, descrizioneTecnica: e.target.value })} className="p-2.5 border rounded-lg" />
                 </label>
 
-                <div className="space-y-2 text-sm">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-xs text-slate-600">Elenco Materiali / Componenti</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft({
-                          ...draft,
-                          materiali: [...draft.materiali, { descrizione: '', marcaModello: '', quantita: '1 pz', conformita: 'CE' }]
-                        })
-                      }
-                      className="text-xs text-emerald-700 font-semibold flex items-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" /> Aggiungi riga
-                    </button>
-                  </div>
-                  {draft.materiali.map((m, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2">
-                      <input
-                        placeholder="Descrizione"
-                        value={m.descrizione}
-                        onChange={(e) => {
-                          const copy = [...draft.materiali];
-                          copy[idx] = { ...copy[idx], descrizione: e.target.value };
-                          setDraft({ ...draft, materiali: copy });
-                        }}
-                        className="col-span-5 p-1.5 border rounded text-xs"
-                      />
-                      <input
-                        placeholder="Marca/Mod."
-                        value={m.marcaModello}
-                        onChange={(e) => {
-                          const copy = [...draft.materiali];
-                          copy[idx] = { ...copy[idx], marcaModello: e.target.value };
-                          setDraft({ ...draft, materiali: copy });
-                        }}
-                        className="col-span-3 p-1.5 border rounded text-xs"
-                      />
-                      <input
-                        placeholder="Qtà"
-                        value={m.quantita}
-                        onChange={(e) => {
-                          const copy = [...draft.materiali];
-                          copy[idx] = { ...copy[idx], quantita: e.target.value };
-                          setDraft({ ...draft, materiali: copy });
-                        }}
-                        className="col-span-2 p-1.5 border rounded text-xs"
-                      />
-                      <input
-                        placeholder="Conf."
-                        value={m.conformita}
-                        onChange={(e) => {
-                          const copy = [...draft.materiali];
-                          copy[idx] = { ...copy[idx], conformita: e.target.value };
-                          setDraft({ ...draft, materiali: copy });
-                        }}
-                        className="col-span-2 p-1.5 border rounded text-xs"
-                      />
-                    </div>
-                  ))}
-                </div>
-
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-semibold text-xs text-slate-600">Prove strumentali, verifiche e collaudi eseguiti</span>
-                  <textarea rows={3} value={draft.proveVerifiche} onChange={(e) => setDraft({ ...draft, proveVerifiche: e.target.value })} className="p-2.5 border rounded-lg" />
-                </label>
-
-                <label className="flex flex-col gap-1 text-sm">
-                  <span className="font-semibold text-xs text-slate-600">Allegati obbligatori (uno per riga)</span>
-                  <textarea
-                    rows={3}
-                    value={(draft.allegatiObbligatori || []).join('\n')}
-                    onChange={(e) => setDraft({ ...draft, allegatiObbligatori: e.target.value.split('\n').filter(Boolean) })}
-                    className="p-2.5 border rounded-lg"
-                  />
-                </label>
-
-                {(draft.fileCaricati || []).length > 0 && (
-                  <div className="p-3 bg-slate-50 border rounded-xl text-xs space-y-1">
-                    <div className="font-semibold text-slate-700">File caricati registrati sul documento:</div>
-                    {draft.fileCaricati.map((f, i) => (
-                      <div key={i} className="text-slate-600">
-                        • {f.nome} ({formattaDimensione(f.size)}) — {f.daAllegare !== false ? 'Segnato come da allegare al fascicolo' : 'Solo lettura AI'}
+                {Array.isArray(draft.sezioniTecnicheDettagliate) && draft.sezioniTecnicheDettagliate.length > 0 && (
+                  <div className="bg-slate-50 border rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-bold text-slate-700">Sottosezioni Tecniche Estratte dall'AI</div>
+                    {draft.sezioniTecnicheDettagliate.map((sez, i) => (
+                      <div key={i} className="text-xs bg-white border rounded-lg p-2.5 space-y-1">
+                        <div className="font-semibold text-slate-900">{sez.titolo}</div>
+                        <div className="text-slate-700 whitespace-pre-line">{sez.contenuto}</div>
                       </div>
                     ))}
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={salvaCertificato}
-                  disabled={saving}
-                  className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl flex items-center justify-center gap-2"
-                >
-                  <CheckCircle2 className="w-5 h-5" />
-                  {saving ? 'Salvataggio...' : 'Salva Documento in Archivio'}
-                </button>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-xs text-slate-700">Tabella Materiali / Componenti</span>
+                    <button type="button" onClick={aggiungiMateriale} className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-xs font-semibold flex items-center gap-1">
+                      <Plus className="w-3.5 h-3.5" /> Aggiungi riga
+                    </button>
+                  </div>
+                  <div className="space-y-2">
+                    {(draft.materiali || []).map((m, idx) => (
+                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-xl border text-xs">
+                        <input
+                          placeholder="Componente / Materiale"
+                          value={m.componente || ''}
+                          onChange={(e) => aggiornaMateriale(idx, 'componente', e.target.value)}
+                          className="sm:col-span-3 p-2 bg-white border rounded-lg"
+                        />
+                        <input
+                          placeholder="Caratteristiche / Sezioni / Marca / Q.ta"
+                          value={m.caratteristicheDimensionamento || ''}
+                          onChange={(e) => aggiornaMateriale(idx, 'caratteristicheDimensionamento', e.target.value)}
+                          className="sm:col-span-6 p-2 bg-white border rounded-lg"
+                        />
+                        <input
+                          placeholder="Conformità / Norme"
+                          value={m.conformitaNorme || ''}
+                          onChange={(e) => aggiornaMateriale(idx, 'conformitaNorme', e.target.value)}
+                          className="sm:col-span-2 p-2 bg-white border rounded-lg"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => rimuoviMateriale(idx)}
+                          className="sm:col-span-1 text-red-600 hover:text-red-800 p-1.5 flex justify-center"
+                          title="Elimina riga"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="font-semibold text-xs text-slate-600">Schema di Impianto Realizzato / Allegato Tecnico</span>
+                  <textarea rows={3} value={draft.schemaAllegatoA} onChange={(e) => setDraft({ ...draft, schemaAllegatoA: e.target.value })} className="p-2.5 border rounded-lg" />
+                </label>
+
+                <label className="flex flex-col gap-1 text-sm">
+                  <span className="font-semibold text-xs text-slate-600">Prove Strumentali e Verifiche</span>
+                  <textarea rows={3} value={draft.proveVerifiche} onChange={(e) => setDraft({ ...draft, proveVerifiche: e.target.value })} className="p-2.5 border rounded-lg" />
+                </label>
+
+                <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
+                  <button
+                    type="button"
+                    onClick={() => scaricaPdf(draft)}
+                    className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <FileDown className="w-4 h-4 text-emerald-700" /> Scarica PDF Multipagina
+                  </button>
+                  <button
+                    type="button"
+                    onClick={salvaCertificato}
+                    disabled={saving}
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Save className="w-4 h-4" /> {saving ? 'Salvataggio...' : 'Salva Documento in Archivio'}
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -936,108 +1181,115 @@ export default function App() {
         {tab === 'archivio' && (
           <div className="space-y-4">
             <div className="flex flex-wrap gap-2">
-              {['TUTTI', 'DICO', 'DIRI', 'LIBRETTO'].map((f) => (
+              {['TUTTI', 'DICO', 'DIRI', 'LIBRETTO'].map((t) => (
                 <button
-                  key={f}
+                  key={t}
                   type="button"
-                  onClick={() => setFiltroTipo(f)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                    filtroTipo === f ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'
+                  onClick={() => setFiltroTipo(t)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border ${
+                    filtroTipo === t ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700'
                   }`}
                 >
-                  {f}
+                  {t}
                 </button>
               ))}
             </div>
 
-            {filtrati.length === 0 && (
-              <p className="text-sm text-slate-500">Nessun documento presente in questa categoria.</p>
-            )}
-
-            <div className="space-y-3">
-              {filtrati.map((c) => {
-                const allegatiDaUnire = (c.fileCaricati || []).filter((f) => f.daAllegare !== false);
-                return (
-                  <div key={c.id} className="border rounded-xl p-4 bg-white shadow-sm flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="px-2 py-0.5 text-xs font-bold rounded bg-emerald-700 text-white">{c.tipoDocumento}</span>
-                        <span className="font-bold text-slate-900">{c.protocollo}</span>
-                        <span className="text-xs text-slate-500">• {formattaDataIt(c.dataDocumento)}</span>
-                        <span className="text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700">{c.ambito}</span>
-                        {allegatiDaUnire.length > 0 && (
-                          <span className="text-xs px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
-                            {allegatiDaUnire.length} file da allegare
-                          </span>
-                        )}
+            {filtrati.length === 0 ? (
+              <div className="text-center py-10 text-slate-500 text-sm border rounded-2xl">
+                Nessun documento salvato in archivio.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filtrati.map((c) => (
+                  <div key={c.id} className="border rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3 bg-slate-50/50">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-slate-900 text-white text-xs font-bold">{c.tipoDocumento}</span>
+                        <span className="font-bold text-slate-900 text-sm">{c.protocollo}</span>
+                        <span className="text-xs text-slate-500">{formattaDataIt(c.dataDocumento)}</span>
                       </div>
-                      <p className="text-sm font-semibold text-slate-800">{c.committente} — {c.indirizzoImpianto}</p>
-                      <p className="text-xs text-slate-600 line-clamp-2">{c.descrizioneTecnica}</p>
+                      <div className="text-sm font-medium text-slate-800 mt-1">
+                        {c.committente || 'Committente N.D.'} — {c.indirizzoImpianto || 'Ubicazione N.D.'}
+                      </div>
+                      <div className="text-xs text-slate-500 mt-0.5">
+                        {c.ambito} • {c.tipoIntervento || 'Intervento'} • Esito: {c.esito || 'Conforme'}
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => scaricaPdf(c)}
-                        className="px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5"
+                        className="px-3 py-2 bg-white border hover:bg-slate-100 rounded-xl text-xs font-semibold flex items-center gap-1.5"
                       >
-                        <FileDown className="w-4 h-4 text-emerald-400" /> Scarica PDF
+                        <FileDown className="w-4 h-4 text-emerald-700" /> PDF
                       </button>
                       <button
                         type="button"
-                        onClick={() => deleteDoc(doc(db, 'certificati', c.id))}
-                        className="p-2 text-red-500 hover:text-red-700"
+                        onClick={() => eliminaCertificato(c.id)}
+                        className="p-2 text-red-600 hover:bg-red-50 rounded-xl"
+                        title="Elimina documento"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
         {tab === 'impresa' && (
-          <form onSubmit={salvaImpresa} className="space-y-4 max-w-2xl">
-            <div className="p-3 bg-slate-50 border rounded-xl text-xs text-slate-600 flex items-center gap-2">
-              <ClipboardCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-              <span>Compila una sola volta i dati ufficiali di STS: verranno inseriti automaticamente in tutte le Di.Co., Di.Ri. e Libretti Impianto.</span>
-            </div>
+          <form onSubmit={salvaImpresa} className="space-y-4 bg-slate-50 border rounded-2xl p-5">
+            <h2 className="font-bold text-slate-900 text-base">Profilo e Abilitazioni Impresa STS</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <label className="flex flex-col gap-1">
-                <span className="font-semibold text-xs text-slate-600">Ragione Sociale</span>
-                <input value={impresa.ragioneSociale} onChange={(e) => setImpresa({ ...impresa, ragioneSociale: e.target.value })} className="p-2.5 border rounded-xl" />
+                <span className="text-xs font-semibold text-slate-600">Ragione Sociale</span>
+                <input value={impresa.ragioneSociale} onChange={(e) => setImpresa({ ...impresa, ragioneSociale: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
               </label>
               <label className="flex flex-col gap-1">
-                <span className="font-semibold text-xs text-slate-600">Partita IVA / Codice Fiscale</span>
-                <input value={impresa.pIva} onChange={(e) => setImpresa({ ...impresa, pIva: e.target.value })} className="p-2.5 border rounded-xl" />
+                <span className="text-xs font-semibold text-slate-600">Partita IVA</span>
+                <input value={impresa.pIva} onChange={(e) => setImpresa({ ...impresa, pIva: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-slate-600">Codice Fiscale</span>
+                <input value={impresa.codiceFiscale} onChange={(e) => setImpresa({ ...impresa, codiceFiscale: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-slate-600">CCIAA / REA / Artigianato</span>
+                <input value={impresa.cciaaRea} onChange={(e) => setImpresa({ ...impresa, cciaaRea: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
               </label>
               <label className="flex flex-col gap-1 sm:col-span-2">
-                <span className="font-semibold text-xs text-slate-600">Sede Legale (Via, CAP, Comune, Provincia)</span>
-                <input value={impresa.sedeLegale} onChange={(e) => setImpresa({ ...impresa, sedeLegale: e.target.value })} className="p-2.5 border rounded-xl" />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-semibold text-xs text-slate-600">Iscrizione CCIAA / N. REA</span>
-                <input value={impresa.cciaaRea} onChange={(e) => setImpresa({ ...impresa, cciaaRea: e.target.value })} className="p-2.5 border rounded-xl" />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-semibold text-xs text-slate-600">Lettere Abilitate D.M. 37/08</span>
-                <input value={impresa.lettereAbilitate} onChange={(e) => setImpresa({ ...impresa, lettereAbilitate: e.target.value })} className="p-2.5 border rounded-xl" />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-semibold text-xs text-slate-600">Responsabile Tecnico / Dichiarante</span>
-                <input value={impresa.responsabileTecnico} onChange={(e) => setImpresa({ ...impresa, responsabileTecnico: e.target.value })} className="p-2.5 border rounded-xl" />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="font-semibold text-xs text-slate-600">Telefono / PEC / Email</span>
-                <input value={impresa.telefonoEmail} onChange={(e) => setImpresa({ ...impresa, telefonoEmail: e.target.value })} className="p-2.5 border rounded-xl" />
+                <span className="text-xs font-semibold text-slate-600">Sede Legale</span>
+                <input value={impresa.sedeLegale} onChange={(e) => setImpresa({ ...impresa, sedeLegale: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
               </label>
               <label className="flex flex-col gap-1 sm:col-span-2">
-                <span className="font-semibold text-xs text-slate-600">Dicitura requisiti abilitazione per Di.Ri. (Art. 7 c. 6 D.M. 37/08)</span>
-                <textarea rows={2} value={impresa.qualificaDichiarante} onChange={(e) => setImpresa({ ...impresa, qualificaDichiarante: e.target.value })} className="p-2.5 border rounded-xl" />
+                <span className="text-xs font-semibold text-slate-600">Telefono, Email e PEC</span>
+                <input value={impresa.telefonoEmail} onChange={(e) => setImpresa({ ...impresa, telefonoEmail: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-slate-600">Lettere D.M. 37/08 Abilitate</span>
+                <input value={impresa.lettereAbilitate} onChange={(e) => setImpresa({ ...impresa, lettereAbilitate: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-semibold text-slate-600">Titolare / Responsabile Tecnico</span>
+                <input value={impresa.responsabileTecnico} onChange={(e) => setImpresa({ ...impresa, responsabileTecnico: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
+              </label>
+              <label className="flex flex-col gap-1 sm:col-span-2">
+                <span className="text-xs font-semibold text-slate-600">Albo Gestori Ambientali / F-Gas / FER</span>
+                <input value={impresa.certificazioniQualifiche} onChange={(e) => setImpresa({ ...impresa, certificazioniQualifiche: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
+              </label>
+              <label className="flex flex-col gap-1 sm:col-span-2">
+                <span className="text-xs font-semibold text-slate-600">Riferimento Visura Camerale / Requisiti</span>
+                <input value={impresa.riferimentoVisura} onChange={(e) => setImpresa({ ...impresa, riferimentoVisura: e.target.value })} className="p-2.5 bg-white border rounded-xl" />
               </label>
             </div>
-            <button type="submit" disabled={savingImpresa} className="px-6 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl">
+            <button
+              type="submit"
+              disabled={savingImpresa}
+              className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white text-sm font-semibold rounded-xl"
+            >
               {savingImpresa ? 'Salvataggio...' : 'Salva Dati Impresa'}
             </button>
           </form>
