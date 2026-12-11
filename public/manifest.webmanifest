@@ -1,0 +1,17 @@
+{
+  "name": "STS CertificaAI",
+  "short_name": "STS Certifica",
+  "description": "Di.Co. DM 37/08, Di.Ri. Art. 7 c. 6 e Libretti Impianto",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
