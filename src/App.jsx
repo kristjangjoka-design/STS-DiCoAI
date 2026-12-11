@@ -1,3 +1,83 @@
+import React, { useState, useEffect, useRef } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from 'firebase/auth';
+import { getFirestore, collection, addDoc, query, onSnapshot, deleteDoc, doc, setDoc, getDoc } from 'firebase/firestore';
+import {
+  FileCheck2, Mic, Square, Send, LogOut, Trash2, FileDown,
+  Building2, Sparkles, Plus, ShieldCheck, BookOpen, Paperclip, FileText, Image as ImageIcon, Save
+} from 'lucide-react';
+
+const firebaseConfig = {
+  apiKey: "AIzaSyDivfOf1c_wG0MNxVxY0TzwtcLCZUQJBsg",
+  authDomain: "aicantierists.firebaseapp.com",
+  projectId: "aicantierists",
+  storageBucket: "aicantierists.firebasestorage.app",
+  messagingSenderId: "15280650841",
+  appId: "1:15280650841:web:bdb97127629173d5b98f48"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const MAX_FILE_BYTES = 6 * 1024 * 1024;
+const TIPI_CONSENTITI = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'];
+
+const DEFAULT_IMPRESA = {
+  ragioneSociale: 'STS IMPIANTI DI GJOKA KRISTJAN',
+  pIva: '03776760120',
+  codiceFiscale: 'GJKKST90C23Z100Y',
+  sedeLegale: 'Via Giuseppe Mazzini n. 42, 21057 Olgiate Olona (VA)',
+  telefonoEmail: 'Tel/Cell: +39 3342842573 | Email: Info.stsimpianti@gmail.com | PEC: gjokakristjan@pec.it',
+  cciaaRea: 'REA VA-378205 - Camera di Commercio di VARESE (Impresa Artigiana iscr. 25/06/2020)',
+  lettereAbilitate: 'A, B, C, D, E, G',
+  responsabileTecnico: 'GJOKA KRISTJAN (nato a Shkoder, Albania, il 23/03/1990 - Accertamento CCIAA VA 18/06/2020)',
+  certificazioniQualifiche: 'Albo Gestori Ambientali MI/078034 | Patentino F-Gas ajaeu/fgas/22/1293 | Attestato FER 01/03/2024 - 28/02/2027',
+  riferimentoVisura: 'Visura Ordinaria CCIAA Varese doc. n. L ZGORNNXD5DBL99LYXF del 15/06/2026',
+  qualificaDichiarante: "Titolare e Responsabile Tecnico abilitato ai sensi del D.M. 37/08 (Lettere A, B, C, D, E, G) con esperienza idonea anche per il rilascio di Di.Ri. ai sensi dell'art. 7 comma 6"
+};
+
+const TIPI_DOC = [
+  { id: 'DICO', label: 'Di.Co. (DM 37/08)', desc: 'Nuovo impianto, trasformazione, ampliamento o manutenzione straordinaria', icon: FileCheck2 },
+  { id: 'DIRI', label: 'Di.Ri. (Art. 7 c. 6)', desc: 'Impianto esistente ante 27/03/2008 privo di Di.Co. reperibile', icon: ShieldCheck },
+  { id: 'LIBRETTO', label: 'Libretto / Collaudo', desc: 'Avviamento, consegna impianto o rapporto manutenzione periodica', icon: BookOpen }
+];
+
+const AMBITI = [
+  'Elettrico (Lett. A)',
+  'Elettronico / Antenne / Automazioni (Lett. B)',
+  'Termico / Climatizzazione (Lett. C)',
+  'Idrosanitario (Lett. D)',
+  'Gas (Lett. E)',
+  'Antincendio (Lett. G)'
+];
+
+function getOggiIso() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formattaDataIt(iso) {
+  if (!iso || typeof iso !== 'string') return '';
+  const p = iso.split('-');
+  return p.length === 3 ? `${p[2]}/${p[1]}/${p[0]}` : iso;
+}
+
+function formattaDimensione(bytes = 0) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || '').split(',')[1] || '');
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
 function sanitizePdf(str) {
   const map = {
     'à': '\xE0', 'á': '\xE1', 'â': '\xE2', 'ä': '\xE4',
@@ -30,6 +110,37 @@ function sanitizePdf(str) {
     .replace(/\\/g, '\\\\')
     .replace(/\(/g, '\\(')
     .replace(/\)/g, '\\)');
+}
+
+function wrapLines(text, maxChars) {
+  const paragraphs = String(text || '-').split('\n');
+  const out = [];
+  for (const par of paragraphs) {
+    const words = par.split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      out.push('');
+      continue;
+    }
+    let line = '';
+    for (const w of words) {
+      const next = line ? `${line} ${w}` : w;
+      if (next.length <= maxChars) {
+        line = next;
+      } else {
+        if (line) out.push(line);
+        if (w.length > maxChars) {
+          for (let i = 0; i < w.length; i += maxChars) {
+            out.push(w.slice(i, i + maxChars));
+          }
+          line = '';
+        } else {
+          line = w;
+        }
+      }
+    }
+    if (line) out.push(line);
+  }
+  return out.length ? out : ['-'];
 }
 
 function generaPdfCertificato(cert, impresa) {
@@ -163,7 +274,6 @@ function generaPdfCertificato(cert, impresa) {
     y -= 10;
   };
 
-  // Intestazione aziendale curata a tre righe con fascia inferiore di dettaglio
   ops.push(`0.06 0.09 0.16 rg ${M} ${(y - 54).toFixed(1)} ${CONTENT_W} 54 re f`);
   ops.push(`0.06 0.72 0.50 rg ${M} ${(y - 54).toFixed(1)} ${CONTENT_W} 3 re f`);
   ops.push(`1 1 1 rg BT /F2 12.5 Tf ${M + 12} ${(y - 16).toFixed(1)} Td (${sanitizePdf(imp.ragioneSociale)}) Tj ET`);
@@ -172,7 +282,6 @@ function generaPdfCertificato(cert, impresa) {
   ops.push('0 0 0 rg');
   y -= 68;
 
-  // Titolo documento e metadati principali
   ops.push(`0.97 0.98 0.99 rg ${M} ${(y - 34).toFixed(1)} ${CONTENT_W} 38 re f`);
   ops.push(`0.82 0.86 0.90 RG 0.6 w ${M} ${(y - 34).toFixed(1)} ${CONTENT_W} 38 re S 0 0 0 rg`);
   const savedY = y;
@@ -181,7 +290,6 @@ function generaPdfCertificato(cert, impresa) {
   drawText(`Ambito impiantistico: ${cert.ambito || '-'}   •   Lettere D.M. 37/08: ${cert.lettereDM37 || imp.lettereAbilitate || '-'}`, 8.5, false, 10, 2);
   y = Math.min(y, savedY - 44);
 
-  // Sezione 1
   drawSection("1. DATI DELL'IMPRESA INSTALLATRICE E DEL DICHIARANTE");
   const impRef = cert.datiImpresaDichiarante || {};
   drawText(`Denominazione: ${impRef.denominazione || imp.ragioneSociale}`, 9.2, true, 2, 5);
@@ -197,7 +305,6 @@ function generaPdfCertificato(cert, impresa) {
     drawText(`Requisiti art. 7 c. 6 D.M. 37/08: ${imp.qualificaDichiarante}`, 8.8, false, 2, 6);
   }
 
-  // Sezione 2
   drawSection("2. COMMITTENTE, PROPRIETARIO, UBICAZIONE E TIPOLOGIA INTERVENTO");
   drawText(
     `Committente: ${cert.committente || 'Da indicare'}${cert.cfPivaCommittente ? `  (C.F./P.IVA: ${cert.cfPivaCommittente})` : ''}`,
@@ -224,7 +331,6 @@ function generaPdfCertificato(cert, impresa) {
     drawText(`Prossima manutenzione / verifica programmata: ${formattaDataIt(cert.prossimaManutenzione)}`, 9, true, 2, 5);
   }
 
-  // Sezione 3
   drawSection("3. CONFORMITA' ALLA REGOLA DELL'ARTE, PROGETTO E NORME TECNICHE");
   if (cert.riferimentoProgettoSchema) {
     drawText(`Progetto / Schema d'impianto (artt. 5 e 7 D.M. 37/08): ${cert.riferimentoProgettoSchema}`, 9, false, 2, 5);
@@ -239,7 +345,6 @@ function generaPdfCertificato(cert, impresa) {
     6
   );
 
-  // Sezione 4
   drawSection("4. DESCRIZIONE TECNICA DELL'IMPIANTO E DELL'INTERVENTO");
   drawText(cert.descrizioneTecnica || '-', 9.2, false, 2, 5);
 
@@ -253,23 +358,19 @@ function generaPdfCertificato(cert, impresa) {
     }
   }
 
-  // Sezione 5
   drawSection("5. RELAZIONE TIPOLOGICA DEI MATERIALI E COMPONENTI");
   drawMaterialTable(cert.materiali);
 
-  // Sezione 6
   if (cert.schemaAllegatoA) {
     drawSection("6. SCHEMA DI IMPIANTO REALIZZATO / ALLEGATO TECNICO");
     drawText(cert.schemaAllegatoA, 9, false, 2, 5);
   }
 
-  // Sezione 7
   drawSection("7. VERIFICHE, PROVE STRUMENTALI ED ESITO");
   drawText(cert.proveVerifiche || '-', 9, false, 2, 5);
   y -= 4;
   drawText(`ESITO FINALE: ${cert.esito || 'Conforme'}`, 9.8, true, 2, 6);
 
-  // Sezione 8
   drawSection("8. ALLEGATI OBBLIGATORI E DOCUMENTAZIONE A CORREDO");
   const allegati = Array.isArray(cert.allegatiObbligatori) ? cert.allegatiObbligatori : [];
   if (allegati.length === 0) {
@@ -288,7 +389,6 @@ function generaPdfCertificato(cert, impresa) {
     });
   }
 
-  // Sezione 9
   drawSection("9. AVVERTENZE (ART. 8 D.M. 37/08) E SOTTOSCRIZIONE");
   drawText(
     "Ai sensi dell'art. 8 del D.M. 37/08, il committente e' tenuto ad affidare i lavori di installazione, trasformazione, ampliamento e manutenzione straordinaria ad imprese abilitate e a conservare la documentazione adottando le misure necessarie a mantenere le condizioni di sicurezza dell'impianto.",
@@ -356,3 +456,173 @@ function generaPdfCertificato(cert, impresa) {
 
   return new Blob([pdf], { type: 'application/pdf' });
 }
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [loadingAuth, setLoadingAuth] = useState(true);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+
+  const [tab, setTab] = useState('nuovo');
+  const [tipoDocumento, setTipoDocumento] = useState('DICO');
+  const [ambito, setAmbito] = useState(AMBITI[0]);
+  const [inputMsg, setInputMsg] = useState('');
+  const [isRecording, setIsRecording] = useState(false);
+  const [audioBlob, setAudioBlob] = useState(null);
+  const [fileAllegati, setFileAllegati] = useState([]);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState(null);
+
+  const [certificati, setCertificati] = useState([]);
+  const [filtroTipo, setFiltroTipo] = useState('TUTTI');
+  const [impresa, setImpresa] = useState(DEFAULT_IMPRESA);
+  const [savingImpresa, setSavingImpresa] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [errMsg, setErrMsg] = useState('');
+
+  const mediaRecorderRef = useRef(null);
+  const chunksRef = useRef([]);
+  const streamRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  useEffect(() => {
+    return onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      setLoadingAuth(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    getDoc(doc(db, 'impostazioni', 'impresa')).then((snap) => {
+      if (snap.exists()) {
+        setImpresa({ ...DEFAULT_IMPRESA, ...snap.data() });
+      }
+    }).catch(() => {});
+
+    const q = query(collection(db, 'certificati'));
+    return onSnapshot(q, (snap) => {
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      list.sort((a, b) => (b.dataCreazione || '').localeCompare(a.dataCreazione || ''));
+      setCertificati(list);
+    });
+  }, [user]);
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoginError('');
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+    } catch {
+      setLoginError('Credenziali non valide.');
+    }
+  };
+
+  const handleFileSelect = async (e) => {
+    const selected = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (selected.length === 0) return;
+
+    setErrMsg('');
+    const nuovi = [];
+
+    for (const f of selected) {
+      if (!TIPI_CONSENTITI.includes(f.type)) {
+        setErrMsg(`Formato non supportato per "${f.name}". Usa PDF, JPG, PNG o WebP.`);
+        continue;
+      }
+      if (f.size > MAX_FILE_BYTES) {
+        setErrMsg(`Il file "${f.name}" supera i 6 MB: riducilo o comprimilo prima di caricarlo.`);
+        continue;
+      }
+      const base64 = await blobToBase64(f);
+      nuovi.push({
+        id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        nome: f.name,
+        mimeType: f.type,
+        size: f.size,
+        base64,
+        usaPerAI: true,
+        daAllegare: true
+      });
+    }
+
+    if (nuovi.length > 0) {
+      setFileAllegati((prev) => [...prev, ...nuovi]);
+    }
+  };
+
+  const toggleFileFlag = (id, field) => {
+    setFileAllegati((prev) =>
+      prev.map((f) => (f.id === id ? { ...f, [field]: !f[field] } : f))
+    );
+  };
+
+  const rimuoviFile = (id) => {
+    setFileAllegati((prev) => prev.filter((f) => f.id !== id));
+  };
+
+  const toggleVoice = async () => {
+    setErrMsg('');
+    if (isRecording) {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+        streamRef.current = null;
+      }
+      setIsRecording(false);
+      return;
+    }
+
+    try {
+      setAudioBlob(null);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunksRef.current.push(e.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
+        if (blob.size > 0) setAudioBlob(blob);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+    } catch {
+      setErrMsg('Microfono non disponibile o permesso negato.');
+    }
+  };
+
+  const generaBozza = async () => {
+    setErrMsg('');
+    setMsg('');
+    const filePerAI = fileAllegati.filter((f) => f.usaPerAI);
+
+    if (!audioBlob && !inputMsg.trim() && filePerAI.length === 0) {
+      setErrMsg('Descrivi l’impianto a voce o per iscritto, oppure carica un PDF/immagine prima di generare la bozza.');
+      return;
+    }
+
+    setAnalyzing(true);
+    try {
+      const payload = {
+        tipoDocumento,
+        ambito,
+        testo: inputMsg.trim(),
+        dataOggi: getOggiIso(),
+        impresa,
+        allegati: filePerAI.map((f) => ({
+          nome: f.nome,
+          mimeType: f.mimeType,
+          base64: f.base64
+        }))
+      };
+      if (audioBlob) {
+        payload.audioBase64 = await blobToBase64(audioBlob);
+        payload.mimeType = audioBlob.type || 'audio/webm
